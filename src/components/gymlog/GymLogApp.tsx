@@ -1,8 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, CalendarRange, Dumbbell, Loader2 } from 'lucide-react';
-import { discardSession, fetchBootstrap, finishWorkout, startWorkout, updateSettings } from '@/lib/gymlog/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, BarChart3, CalendarRange, Dumbbell, Loader2 } from 'lucide-react';
+import {
+  discardSession,
+  fetchActiveSession,
+  fetchBootstrap,
+  finishWorkout,
+  startWorkout,
+  updateSettings,
+} from '@/lib/gymlog/api';
 import { getSupabase, hasSupabaseConfig } from '@/lib/supabase';
 import type { AuthUser, Program, Settings, WorkoutSession } from '@/lib/gymlog/types';
 import AuthScreen from './AuthScreen';
@@ -30,6 +37,20 @@ export default function GymLogApp() {
   const [dashboardKey, setDashboardKey] = useState(0);
   const [needsSetup, setNeedsSetup] = useState(false);
   const [configVersion, setConfigVersion] = useState(0);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showError = useCallback((message: string) => {
+    setErrorMsg(message);
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = setTimeout(() => setErrorMsg(null), 7000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    };
+  }, []);
 
   // Restore the Supabase auth session on first paint (or show setup gate)
   useEffect(() => {
@@ -70,6 +91,11 @@ export default function GymLogApp() {
       })
       .catch((err) => {
         console.error(err);
+        showError(
+          err instanceof Error && err.message
+            ? `Load failed: ${err.message}`
+            : 'Failed to load your data. Please sign in again.'
+        );
         // Stale/broken session — clear it so the user can sign in again.
         getSupabase()
           .auth.signOut()
@@ -115,8 +141,17 @@ export default function GymLogApp() {
   );
 
   const handleStartProgram = async (programId: string) => {
-    if (!user || startingProgramId || session) return;
+    if (!user || startingProgramId) return;
+
+    // An active session already exists — resume it instead of failing silently.
+    if (session) {
+      setInLogger(true);
+      setActiveTab('workout');
+      return;
+    }
+
     setStartingProgramId(programId);
+    setErrorMsg(null);
     try {
       const s = await startWorkout(user.userId, { programId });
       setSession(s);
@@ -125,14 +160,45 @@ export default function GymLogApp() {
       setFinishResult(null);
     } catch (err) {
       console.error(err);
+      const msg = err instanceof Error && err.message ? err.message : 'Failed to start workout.';
+      // Recover from a stale in-progress session left over from a previous run.
+      if (/already have a workout in progress/i.test(msg)) {
+        try {
+          const active = await fetchActiveSession(user.userId);
+          if (active) {
+            setSession(active);
+            setInLogger(true);
+            setActiveTab('workout');
+            return;
+          }
+        } catch {
+          /* fall through to the error toast */
+        }
+      }
+      showError(`Could not start workout: ${msg}`);
     } finally {
       setStartingProgramId(null);
     }
   };
 
   const handleStartFreestyle = async (): Promise<WorkoutSession | null> => {
-    if (!user || session) return null;
+    if (!user || startingProgramId) {
+      if (session && user) {
+        setInLogger(true);
+        setActiveTab('workout');
+      }
+      return null;
+    }
+
+    // An active session already exists — resume it instead of failing silently.
+    if (session) {
+      setInLogger(true);
+      setActiveTab('workout');
+      return session;
+    }
+
     setStartingProgramId('__freestyle__');
+    setErrorMsg(null);
     try {
       const s = await startWorkout(user.userId, { freestyle: true });
       setSession(s);
@@ -142,6 +208,22 @@ export default function GymLogApp() {
       return s;
     } catch (err) {
       console.error(err);
+      const msg = err instanceof Error && err.message ? err.message : 'Failed to start workout.';
+      // Recover from a stale in-progress session left over from a previous run.
+      if (/already have a workout in progress/i.test(msg)) {
+        try {
+          const active = await fetchActiveSession(user.userId);
+          if (active) {
+            setSession(active);
+            setInLogger(true);
+            setActiveTab('workout');
+            return active;
+          }
+        } catch {
+          /* fall through to the error toast */
+        }
+      }
+      showError(`Could not start workout: ${msg}`);
       return null;
     } finally {
       setStartingProgramId(null);
@@ -154,6 +236,9 @@ export default function GymLogApp() {
       await discardSession(session.id);
     } catch (err) {
       console.error(err);
+      showError(
+        err instanceof Error && err.message ? `Could not discard: ${err.message}` : 'Could not discard workout.'
+      );
     } finally {
       setSession(null);
       setInLogger(false);
@@ -172,6 +257,9 @@ export default function GymLogApp() {
       setActiveTab('dashboard');
     } catch (err) {
       console.error(err);
+      showError(
+        err instanceof Error && err.message ? `Could not finish workout: ${err.message}` : 'Could not finish workout.'
+      );
     } finally {
       setFinishing(false);
     }
@@ -192,11 +280,17 @@ export default function GymLogApp() {
   }
 
   if (!user || !settings) {
-    return <AuthScreen onAuthed={handleAuthed} />;
+    return (
+      <>
+        {errorMsg && <ErrorToast message={errorMsg} onDismiss={() => setErrorMsg(null)} />}
+        <AuthScreen onAuthed={handleAuthed} />
+      </>
+    );
   }
 
   return (
     <div className="flex min-h-[100dvh] justify-center bg-[#E9DCC6] font-sans text-[#222222] antialiased">
+      {errorMsg && <ErrorToast message={errorMsg} onDismiss={() => setErrorMsg(null)} />}
       <div className="no-scrollbar relative flex min-h-[100dvh] w-full max-w-md flex-col bg-[#FFF3E2] shadow-2xl">
         {/* TAB 1: WORKOUT */}
         {activeTab === 'workout' && (
@@ -216,6 +310,7 @@ export default function GymLogApp() {
             onDiscard={handleDiscard}
             onFinish={handleFinish}
             onSignOut={handleSignOut}
+            onError={showError}
           />
         )}
 
@@ -229,6 +324,7 @@ export default function GymLogApp() {
             setEditingProgramId={setEditingProgramId}
             onStartProgram={handleStartProgram}
             onSignOut={handleSignOut}
+            onError={showError}
           />
         )}
 
@@ -273,6 +369,30 @@ export default function GymLogApp() {
             />
           </div>
         </nav>
+      </div>
+    </div>
+  );
+}
+
+/** Fixed, top-center error toast — surfaces Supabase failures that were previously silent. */
+function ErrorToast({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-3 z-[60] flex justify-center px-4">
+      <div
+        role="alert"
+        aria-live="assertive"
+        className="pointer-events-auto flex max-w-md items-start gap-2.5 rounded-2xl border border-[#222222] bg-[#222222] px-4 py-3 text-[#FFF3E2] shadow-xl"
+      >
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FBAB57]" />
+        <p className="min-w-0 flex-1 break-words text-xs font-semibold leading-relaxed">{message}</p>
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="shrink-0 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-[#FEC674] transition hover:text-[#FFF3E2] cursor-pointer"
+          aria-label="Dismiss error"
+        >
+          ✕
+        </button>
       </div>
     </div>
   );

@@ -898,7 +898,8 @@ export async function startWorkout(
       rir: Number(targetRirVal) || 1,
       is_completed: false,
     }));
-    await sb.from('set_logs').insert(setRows);
+    const { error: setErr } = await sb.from('set_logs').insert(setRows);
+    if (setErr) throw new Error(`Failed to create planned sets: ${setErr.message}`);
   }
 
   const full = await loadSessionFull(session.id, true);
@@ -1112,7 +1113,8 @@ export async function addSessionExercise(
     rir: Number(targetRirVal) || 1,
     is_completed: false,
   }));
-  await sb.from('set_logs').insert(setRows);
+  const { error: setErr } = await sb.from('set_logs').insert(setRows);
+  if (setErr) throw new Error(`Failed to create sets: ${setErr.message}`);
 
   const full = await loadSessionFull(sessionId, true);
   if (!full) throw new Error('Failed to add exercise.');

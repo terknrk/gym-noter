@@ -39,6 +39,7 @@ export default function ProgramsTab({
   setEditingProgramId,
   onStartProgram,
   onSignOut,
+  onError,
 }: {
   userId: string;
   programs: Program[];
@@ -47,7 +48,10 @@ export default function ProgramsTab({
   setEditingProgramId: (id: string | null) => void;
   onStartProgram: (programId: string) => void;
   onSignOut: () => void;
+  onError: (message: string) => void;
 }) {
+  const msgOf = (err: unknown, fallback: string) =>
+    err instanceof Error && err.message ? err.message : fallback;
   const [creating, setCreating] = useState(false);
   const [loadingTemplate, setLoadingTemplate] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -79,6 +83,7 @@ export default function ProgramsTab({
       setEditingProgramId(created.id);
     } catch (err) {
       console.error(err);
+      onError(`Could not create program: ${msgOf(err, 'unknown error')}`);
     } finally {
       setCreating(false);
     }
@@ -93,6 +98,7 @@ export default function ProgramsTab({
       setPrograms((prev) => [...prev, ...created]);
     } catch (err) {
       console.error(err);
+      onError(`Could not load template: ${msgOf(err, 'unknown error')}`);
     } finally {
       setLoadingTemplate(false);
     }
@@ -109,7 +115,10 @@ export default function ProgramsTab({
     timers.set(
       id,
       setTimeout(() => {
-        renameProgram(id, name).catch(console.error);
+        renameProgram(id, name).catch((err) => {
+          console.error(err);
+          onError(`Rename failed: ${msgOf(err, 'unknown error')}`);
+        });
         timers.delete(id);
       }, 500)
     );
@@ -131,6 +140,7 @@ export default function ProgramsTab({
       await reorderProgramExercises(id, ordered.map((ex) => ex.id));
     } catch (err) {
       console.error(err);
+      onError(`Reorder failed: ${msgOf(err, 'unknown error')}`);
     }
   };
 
@@ -146,6 +156,7 @@ export default function ProgramsTab({
       await deleteProgramExercise(exId);
     } catch (err) {
       console.error(err);
+      onError(`Could not delete exercise: ${msgOf(err, 'unknown error')}`);
     }
   };
 
@@ -191,6 +202,7 @@ export default function ProgramsTab({
       setEditingExercise(null);
     } catch (err) {
       console.error(err);
+      onError(`Could not save exercise: ${msgOf(err, 'unknown error')}`);
     } finally {
       setSavingExercise(false);
     }
@@ -206,6 +218,7 @@ export default function ProgramsTab({
       setDeleteTarget(null);
     } catch (err) {
       console.error(err);
+      onError(`Could not delete program: ${msgOf(err, 'unknown error')}`);
     } finally {
       setDeleting(false);
     }

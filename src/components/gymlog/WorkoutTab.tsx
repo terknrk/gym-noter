@@ -18,6 +18,7 @@ import {
   addSessionExercise,
   addSet,
   deleteSet,
+  fetchActiveSession,
   removeSessionExercise,
   updateSessionExerciseRemark,
   updateSessionRemark,
@@ -95,6 +96,7 @@ export default function WorkoutTab({
   onDiscard,
   onFinish,
   onSignOut,
+  onError,
 }: {
   userId: string;
   settings: Settings;
@@ -111,6 +113,7 @@ export default function WorkoutTab({
   onDiscard: () => void;
   onFinish: () => void;
   onSignOut: () => void;
+  onError: (message: string) => void;
 }) {
   // ---------- local state ----------
   const [exercises, setExercises] = useState<LogEx[]>([]);
@@ -133,7 +136,10 @@ export default function WorkoutTab({
     if (entry?.timer) clearTimeout(entry.timer);
     const timer = setTimeout(() => {
       pending.current.delete(key);
-      run().catch(console.error);
+      run().catch((err) => {
+        console.error(err);
+        onError(err instanceof Error && err.message ? `Save failed: ${err.message}` : 'Save failed.');
+      });
     }, delay);
     pending.current.set(key, { timer, run });
   };
@@ -147,17 +153,20 @@ export default function WorkoutTab({
         await e.run();
       } catch (err) {
         console.error(err);
+        onError(err instanceof Error && err.message ? `Save failed: ${err.message}` : 'Save failed.');
       }
     }
   };
 
   // Rebuild the editable model whenever the parent session changes
-  // (start workout, resume, discard) — adjusting state during render
-  // instead of inside an effect.
+  // (start workout, resume, refresh after tab switch) — adjusting state
+  // during render instead of inside an effect.
   const sessionKey = session?.id ?? null;
   const [rebuiltFor, setRebuiltFor] = useState<string | null | undefined>(undefined);
-  if (rebuiltFor !== sessionKey) {
+  const [rebuiltRef, setRebuiltRef] = useState<WorkoutSession | null | undefined>(undefined);
+  if (rebuiltFor !== sessionKey || rebuiltRef !== session) {
     setRebuiltFor(sessionKey);
+    setRebuiltRef(session);
     if (session) {
       setExercises(fromSession(session));
       setSessionRemark(session.sessionRemark || '');
@@ -168,6 +177,27 @@ export default function WorkoutTab({
       setSessionRemark('');
     }
   }
+
+  // This tab unmounts when the user visits Programs / Dashboard. On return,
+  // the cached session snapshot can be stale (sets ticked off before the
+  // switch). Re-fetch the live session once on mount so the logger shows
+  // the truth from Supabase.
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    fetchActiveSession(userId)
+      .then((fresh) => {
+        if (!cancelled) return;
+        if (fresh && fresh.id === session.id) setSession(fresh);
+      })
+      .catch((err) => {
+        console.error(err);
+        onError(err instanceof Error && err.message ? `Refresh failed: ${err.message}` : 'Could not refresh workout.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Rest countdown
   useEffect(() => {
@@ -231,7 +261,10 @@ export default function WorkoutTab({
             }
       )
     );
-    updateSet(setId, { isCompleted: nextDone }).catch(console.error);
+    updateSet(setId, { isCompleted: nextDone }).catch((err) => {
+      console.error(err);
+      onError(err instanceof Error && err.message ? `Save failed: ${err.message}` : 'Could not update set.');
+    });
     if (nextDone && autoStart) {
       setRestRemaining(restDuration);
       setRestRunning(true);
@@ -282,6 +315,7 @@ export default function WorkoutTab({
       );
     } catch (err) {
       console.error(err);
+      onError(err instanceof Error && err.message ? `Could not add set: ${err.message}` : 'Could not add set.');
       setExercises((prev) =>
         prev.map((e) =>
           e.id !== exId ? e : { ...e, sets: e.sets.filter((s) => s.id !== tempId) }
@@ -298,7 +332,10 @@ export default function WorkoutTab({
     setExercises((prev) =>
       prev.map((e) => (e.id !== exId ? e : { ...e, sets: e.sets.slice(0, -1) }))
     );
-    deleteSet(last.id).catch(console.error);
+    deleteSet(last.id).catch((err) => {
+      console.error(err);
+      onError(err instanceof Error && err.message ? `Could not remove set: ${err.message}` : 'Could not remove set.');
+    });
   };
 
   // Quick "+2.5 kg" bump on the next uncompleted set
@@ -318,7 +355,10 @@ export default function WorkoutTab({
           : { ...e, sets: e.sets.map((s, i) => (i === idx ? { ...s, kg: nextKg } : s)) }
       )
     );
-    updateSet(set.id, { weight: nextVal }).catch(console.error);
+    updateSet(set.id, { weight: nextVal }).catch((err) => {
+      console.error(err);
+      onError(err instanceof Error && err.message ? `Save failed: ${err.message}` : 'Save failed.');
+    });
   };
 
   // ---------- handlers: remarks ----------
@@ -340,7 +380,10 @@ export default function WorkoutTab({
   const handleRemoveExercise = async (exId: string) => {
     await flushSaves();
     setExercises((prev) => prev.filter((ex) => ex.id !== exId));
-    removeSessionExercise(exId).catch(console.error);
+    removeSessionExercise(exId).catch((err) => {
+      console.error(err);
+      onError(err instanceof Error && err.message ? `Could not remove exercise: ${err.message}` : 'Could not remove exercise.');
+    });
     setDiscardExId(null);
   };
 
@@ -359,6 +402,7 @@ export default function WorkoutTab({
       setPickerMode(null);
     } catch (err) {
       console.error(err);
+      onError(err instanceof Error && err.message ? `Could not add exercise: ${err.message}` : 'Could not add exercise.');
     } finally {
       setPicking(false);
     }

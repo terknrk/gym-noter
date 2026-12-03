@@ -20,7 +20,11 @@ export default function SupabaseSetup({ onConfigured }: { onConfigured: () => vo
     e.preventDefault();
     const cleanUrl = url.trim().replace(/\/+$/, '');
     const cleanKey = anonKey.trim();
-    if (!/^https:\/\/.+\.supabase\.(co|in)$/.test(cleanUrl) && !/^https:\/\/.+/i.test(cleanUrl)) {
+    if (
+      !/^https:\/\/.+\.supabase\.(co|in)$/.test(cleanUrl) &&
+      !/^https:\/\/.+/i.test(cleanUrl) &&
+      !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cleanUrl)
+    ) {
       setError('Enter your Supabase Project URL, e.g. https://abcdefgh.supabase.co');
       return;
     }
