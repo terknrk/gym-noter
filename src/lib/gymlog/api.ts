@@ -258,18 +258,19 @@ async function buildPrevPerformanceMap(
   if (wanted.size === 0) return map;
 
   const sb = getSupabase();
+  // NOTE: PostgREST throws 22P02 ("invalid input syntax for type uuid") when a
+  // filter receives an empty string, so only exclude when we have a real id.
+  let query = sb
+    .from('workout_sessions')
+    .select(
+      'id, workout_date, session_exercises(exercise_name, sort_order, ' +
+        'set_logs(weight, reps, rir, is_completed))'
+    )
+    .eq('user_id', userId)
+    .eq('status', 'completed');
+  if (excludeSessionId) query = query.neq('id', excludeSessionId);
   const sessions = await rows<RowSession>(
-    sb
-      .from('workout_sessions')
-      .select(
-        'id, workout_date, session_exercises(exercise_name, sort_order, ' +
-          'set_logs(weight, reps, rir, is_completed))'
-      )
-      .eq('user_id', userId)
-      .eq('status', 'completed')
-      .not('id', 'eq', excludeSessionId ?? '')
-      .order('workout_date', { ascending: false })
-      .limit(60)
+    query.order('workout_date', { ascending: false }).limit(60)
   );
 
   outer: for (const s of sessions) {
